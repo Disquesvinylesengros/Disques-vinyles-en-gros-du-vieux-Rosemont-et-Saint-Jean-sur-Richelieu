@@ -58,10 +58,12 @@ const CONFIG = {
   SALE: {
     on: true,
     pct: 25,
-    start: "2026-11-27T00:00:00-05:00",
-    end:   "2026-11-28T00:00:00-05:00",   // fin : vendredi 27 novembre à minuit
-    title: "Solde Black Friday",
-    until: "aujourd'hui seulement, jusqu'à minuit"
+    start: "2026-12-16T00:00:00-05:00",
+    end:   "2026-12-20T12:00:00-05:00",   // fin : dimanche 20 décembre à midi
+    title: "Solde avant Noël",
+    until: "jusqu'à dimanche 20 décembre, midi",
+    includeNew: true,   // true = les nouveautés (« Nouveauté » en colonne E) sont aussi soldées
+    includeLot: true    // true = les disques Découverte sont aussi soldés (quand leur rabais en lot est terminé)
   },
   // Rabais en lot de l'onglet Découverte (numéros D-…) : selon le NOMBRE de disques Découverte.
   // Ces disques sont exclus des rabais par palier sur le total. Après « end », plus de rabais en lot.
@@ -1042,7 +1044,10 @@ function saleOn(){
 const LOT=CONFIG.LOT||{};
 const LT=(LOT.tiers||[]).slice().sort((a,b)=>a.min-b.min);
 const lotOn=()=>LT.length>0 && (!LOT.end||Date.now()<Date.parse(LOT.end));
-const isLot=i=>!!LOT.prefix && String(i.code||"").toUpperCase().startsWith(LOT.prefix.toUpperCase());
+const isLotCode=i=>!!LOT.prefix && String(i.code||"").toUpperCase().startsWith(LOT.prefix.toUpperCase());
+// pendant un solde « sur tout » (includeLot) sans rabais en lot actif, les disques Découverte sont traités comme les autres
+const isLot=i=>isLotCode(i) && !(saleOn() && SALE.includeLot && !lotOn());
+const saleExcl=()=>{ const x=[]; if(!SALE.includeNew) x.push("les nouveautés"); if(LOT.prefix && (lotOn()||!SALE.includeLot)) x.push("les disques Découverte"); return x; };
 function lotPricing(list){
   const n=list.length, sub=r2(list.reduce((s,i)=>s+(i.price||0),0));
   const cur=lotOn()?[...LT].reverse().find(t=>n>=t.min)||null:null;
@@ -1051,12 +1056,12 @@ function lotPricing(list){
   return {n,sub,cur,next,disc};
 }
 // le solde s'applique à ce disque? (pas aux disques marqués « Nouveauté » ni aux disques Découverte)
-const onSale=i=>saleOn() && i.price>0 && !i.noSale && !isLot(i);
+const onSale=i=>saleOn() && i.price>0 && !(i.noSale && !SALE.includeNew) && !isLot(i);
 // prix après solde (arrondi au cent), ou prix normal hors solde
 const salePrice=i=>onSale(i) ? r2(i.price*(100-SALE.pct)/100) : (i.price||0);
 // affichage du prix : régulier barré + prix soldé
 const priceHTML=i=>onSale(i) ? `<s class="was">${esc(i.priceTxt)}</s><span class="now">${money(salePrice(i))}</span>`
-  : esc(i.priceTxt)+(saleOn()&&i.noSale?'<span class="nosale">Nouveauté : hors solde</span>':"");
+  : esc(i.priceTxt)+(saleOn()&&i.noSale&&!SALE.includeNew?'<span class="nosale">Nouveauté : hors solde</span>':"");
 // sous-total régulier + total (le solde se calcule disque par disque, comme affiché)
 function priceRegular(list){
   const sub=r2(list.reduce((s,i)=>s+(i.price||0),0));
@@ -1093,7 +1098,7 @@ function renderPromo(){
     $("#promoWrap").hidden=false;
     $("#promo").innerHTML=`<span class="sl"><span class="k">${esc(SALE.title)}</span>`+
       `<span class="big"><em>-${SALE.pct} %</em>sur tout le site</span>`+
-      `<span class="u">${esc(SALE.until)} · le prix soldé est affiché sous chaque disque (sauf nouveautés et Découverte, qui garde son rabais en lot)</span></span>`+
+      `<span class="u">${esc(SALE.until)} · le prix soldé est affiché sous chaque disque${saleExcl().length?` (sauf ${saleExcl().join(" et ")})`:", nouveautés incluses"}</span></span>`+
       (TIERS.length?`<span class="old"><span>Rabais habituels :</span>${tiersHTML}<span class="xs">suspendus pendant le solde, de retour ensuite.</span></span>`:"");
     return;
   }
@@ -1104,7 +1109,7 @@ function renderPromo(){
 }
 function renderTiers(sub){
   const el=$("#tiers");
-  if(saleOn()){ el.hidden=false; el.innerHTML=`<div class="msg m2">🔥🔥🔥 ${esc(SALE.title)} : -${SALE.pct} % appliqué sur chaque disque (sauf les nouveautés et les disques Découverte), ${esc(SALE.until)}.</div>`; return; }
+  if(saleOn()){ el.hidden=false; el.innerHTML=`<div class="msg m2">🔥🔥🔥 ${esc(SALE.title)} : -${SALE.pct} % appliqué sur chaque disque${saleExcl().length?` (sauf ${saleExcl().join(" et ")})`:", nouveautés incluses"}, ${esc(SALE.until)}.</div>`; return; }
   if(!TIERS.length){ el.hidden=true; return; }
   const p=pricing(sub), max=TIERS[TIERS.length-1].min;
   const msg = !sub ? `Rabais de ${TIERS[0].pct} % dès ${money(TIERS[0].min)} d'achat.`
@@ -1187,7 +1192,7 @@ function orderText(){
   const items=Object.values(cart).filter(i=>!i.gone);
   const p=priceItems(items);
   const name=$("#cname").value.trim();
-  const line=i=>`${i.code} — ${i.artist} — ${i.title} (${onSale(i)?`${money(salePrice(i))} au lieu de ${i.priceTxt}`:i.priceTxt+(saleOn()&&i.noSale?", nouveauté hors solde":"")})`;
+  const line=i=>`${i.code} — ${i.artist} — ${i.title} (${onSale(i)?`${money(salePrice(i))} au lieu de ${i.priceTxt}`:i.priceTxt+(saleOn()&&i.noSale&&!SALE.includeNew?", nouveauté hors solde":"")})`;
   const reg=items.filter(i=>!isLot(i)), lot=items.filter(isLot), L=p.lot;
   return `Bonjour! J'aimerais réserver ces vinyles :\n\n`+
     (reg.length?(lot.length?`— DISQUES RÉGULIERS (${reg.length}) —\n`:"")+reg.map(line).join("\n")+
