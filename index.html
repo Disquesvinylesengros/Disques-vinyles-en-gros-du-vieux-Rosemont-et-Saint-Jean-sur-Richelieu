@@ -7,6 +7,7 @@
 <title>Disques en gros du Vieux-Rosemont</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://i.discogs.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <script>
 /* ===================== RÉGLAGES — à modifier ===================== */
@@ -527,10 +528,11 @@ details.guide dd{margin:0}
 <script>
 /* Chargement des pochettes
    - quelques images à la fois, quand elles approchent de l'écran (Discogs refuse les rafales)
-   - via le service de miniatures wsrv.nl (plus léger, hors de la limite de Discogs), avec retour à Discogs en cas d'échec
+   - directement depuis Discogs (rapide, images déjà légères), avec wsrv.nl en secours si Discogs refuse
+   - délai maximal par image : au-delà, on abandonne et on passe à l'autre source
    - en cas d'échec : nouveaux essais avec des pauses de plus en plus longues, puis à nouveau
      quand la pochette revient à l'écran. Pendant ce temps, le disque stylisé reste visible. */
-const IMG={max:6,active:0,queue:[],proxy:true,proxyOk:0,proxyKo:0};   // proxy:true = miniatures légères via wsrv.nl (retour automatique à Discogs si le service ne répond pas)
+const IMG={max:6,active:0,queue:[],proxy:false,proxyOk:0,proxyKo:0,timeout:7000};   // proxy:false = pochettes Discogs directes (wsrv.nl seulement en secours) ; timeout = délai max par image (ms)
 function viaCache(url,w){
   if(!/^https?:\/\//i.test(url)) return url;
   return "https://wsrv.nl/?url="+encodeURIComponent(url.replace(/^https?:\/\//i,""))+"&w="+w+"&h="+w+"&fit=cover&output=jpg&q=80";
@@ -545,10 +547,13 @@ function imgPump(){
     // Elle sera remise dans la file quand elle reviendra à l'écran.
     if(!imgNear(im)){ im.dataset.state=""; continue; }
     IMG.active++; im.dataset.state="load";
-    const n=+(im.dataset.try||0), useProxy=IMG.proxy && n<2;
+    const n=+(im.dataset.try||0), useProxy=IMG.proxy ? n<2 : n%2===1;   // Discogs d'abord, wsrv.nl en secours un essai sur deux
     const url = useProxy ? viaCache(im.dataset.orig, +(im.dataset.w||400)) : im.dataset.orig+(n>2?(im.dataset.orig.includes("?")?"&":"?")+"r="+n:"");
     const t=new Image(); t.referrerPolicy="no-referrer";
+    let fini=false, minuterie=0;
     const done=ok=>{
+      if(fini) return; fini=true; clearTimeout(minuterie);
+      if(!ok){ t.onload=t.onerror=null; t.src=""; }
       IMG.active--;
       if(useProxy){ ok?IMG.proxyOk++:IMG.proxyKo++; if(!IMG.proxyOk && IMG.proxyKo>=6) IMG.proxy=false; }
       if(ok){ im.src=url; im.dataset.state="ok"; im.classList.add("ok"); }
@@ -559,7 +564,7 @@ function imgPump(){
       }
       setTimeout(imgPump, ok?0:300);
     };
-    t.onload=()=>done(true); t.onerror=()=>done(false); t.src=url;
+    t.onload=()=>done(true); t.onerror=()=>done(false); minuterie=setTimeout(()=>done(false), IMG.timeout); t.src=url;
   }
 }
 const imgIO=("IntersectionObserver" in window) ? new IntersectionObserver(es=>es.forEach(e=>{ const im=e.target; im.dataset.vis=e.isIntersecting?"1":"0"; if(e.isIntersecting){ if(im.dataset.state==="failed") im.dataset.state=""; imgQueue(im); } }),{rootMargin:"600px"}) : null;
